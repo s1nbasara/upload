@@ -1,0 +1,6 @@
+# MHTML 是 Chrome 私有归档格式，MIME 边界依赖 CRLF，禁止任何换行转换
+*.mhtml -text -diff
+*.mht   -text -diff
+
+# 文本类归档统一 LF
+*.md    text eol=lf
