@@ -1,4 +1,4 @@
-"""把归档打包为单文件 HTML（WebP data URI 内嵌，含悬浮球搜索与分页）。
+"""把归档打包为单文件 HTML（WebP 内嵌，含折叠目录、悬浮球搜索、分页）。
 
 原图保留在 images/ 不动；HTML 内嵌压缩版，便于单文件分发与快速打开。
 """
@@ -114,10 +114,24 @@ def main():
   }}
   header .sub {{ margin:10px 0 0; color:var(--muted); font-size:14px; letter-spacing:.08em; }}
   header .rule {{ width:48px; height:2px; background:var(--accent); margin:22px auto 0; opacity:.7; }}
-  nav {{
-    max-width:1080px; margin:0 auto; padding:20px 24px 6px;
-    display:flex; flex-wrap:wrap; gap:8px;
+  .nav-wrap {{ max-width:1080px; margin:0 auto; padding:14px 24px 0; }}
+  .nav-head {{
+    display:flex; align-items:center; justify-content:space-between; gap:12px;
   }}
+  .nav-head .nav-title {{ font-size:13px; color:var(--muted); letter-spacing:.04em; }}
+  .nav-head .nav-title em {{ font-style:normal; color:var(--accent); font-weight:600; }}
+  .nav-toggle {{
+    border:1px solid var(--line); background:#fff; color:var(--muted);
+    border-radius:999px; padding:4px 14px; font-size:12px; cursor:pointer;
+    font-family:inherit; transition:border-color .15s, color .15s; white-space:nowrap;
+  }}
+  .nav-toggle:hover {{ border-color:var(--accent); color:var(--accent); }}
+  nav {{
+    display:flex; flex-wrap:wrap; gap:8px;
+    max-height:0; overflow:hidden; opacity:0; padding-top:0;
+    transition:max-height .34s ease, padding-top .34s ease, opacity .25s ease;
+  }}
+  nav.open {{ max-height:340px; overflow-y:auto; padding-top:12px; opacity:1; }}
   nav a {{
     font-size:12px; color:var(--muted); text-decoration:none;
     border:1px solid var(--line); background:#fff; border-radius:999px;
@@ -243,7 +257,7 @@ def main():
     main {{ padding:10px 14px 60px; }}
     section {{ padding:18px 16px 4px; border-radius:11px; }}
     .gallery {{ grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:8px; }}
-    nav {{ padding:14px 14px 4px; }}
+    .nav-wrap {{ padding:12px 14px 0; }}
     #fab {{ right:16px; bottom:16px; width:48px; height:48px; }}
     #searchPanel {{ right:16px; bottom:74px; width:calc(100vw - 32px); }}
   }}
@@ -255,7 +269,13 @@ def main():
   <p class="sub">{total} 条动态 · {img_count} 张图片</p>
   <div class="rule"></div>
 </header>
-<nav>{nav}</nav>
+<div class="nav-wrap">
+  <div class="nav-head">
+    <span class="nav-title">目录 · 共 <em>{total}</em> 条</span>
+    <button class="nav-toggle" type="button" id="navToggle" onclick="toggleNav()">展开目录</button>
+  </div>
+  <nav id="navBody">{nav}</nav>
+</div>
 <div class="pager" id="pagerTop"></div>
 <main>{''.join(sections)}
 </main>
@@ -281,6 +301,16 @@ function escHtml(s) {{
   return String(s).replace(/[&<>"]/g, function (c) {{
     return {{'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}}[c];
   }});
+}}
+
+function toggleNav(force) {{
+  var body = document.getElementById('navBody');
+  var btn = document.getElementById('navToggle');
+  if (!body || !btn) return;
+  var open = (typeof force === 'boolean') ? force : !body.classList.contains('open');
+  body.classList.toggle('open', open);
+  btn.textContent = open ? '收起目录' : '展开目录';
+  try {{ localStorage.setItem('wb_nav_open', open ? '1' : '0'); }} catch (err) {{}}
 }}
 
 function zoom(img) {{
@@ -446,6 +476,7 @@ function setPerPage(n) {{
   if (el) el.innerHTML = pagerHtml(id);
 }});
 if (SECTIONS.length) applyPage(false);
+try {{ if (localStorage.getItem('wb_nav_open') === '1') toggleNav(true); }} catch (err) {{}}
 
 document.addEventListener('click', function (e) {{
   var sizeBtn = e.target.closest('[data-size]');
@@ -470,7 +501,7 @@ document.addEventListener('keydown', function (e) {{
   }}
 }});
 
-var navBar = document.querySelector('nav');
+var navBar = document.getElementById('navBody');
 if (navBar) {{
   navBar.addEventListener('click', function (e) {{
     var a = e.target.closest('a');
