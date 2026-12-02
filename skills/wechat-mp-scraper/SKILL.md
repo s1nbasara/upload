@@ -112,8 +112,13 @@ python scripts/download_images.py --links links.json --arch-dir wechat_archive
 ### 第 6 步：生成 HTML（仅当需要整合版）
 
 ```bash
-python scripts/build_html.py --arch-dir wechat_archive --max-w 720 --quality 60
+python scripts/build_html.py --arch-dir wechat_archive --max-w 720 --quality 60 \
+       --title "公众号图片归档" --site-name "某某号 · 图片归档"
 ```
+
+生成的页面自带**悬浮球搜索**：右下角圆形按钮，点击展开搜索框，输入标题关键词即时过滤，
+下拉候选支持 ↑↓ 选择、Enter 跳转、Esc 关闭，选中后平滑滚动定位并把该条高亮数秒。
+无需额外配置，索引在生成时已内嵌（`var INDEX = [...]`）。
 
 图片总数决定压缩参数，参考：
 
