@@ -1,18 +1,9 @@
-"""把归档打包为单文件 HTML：图片转 WebP 后以 Base64 内嵌。
+"""把归档打包为单文件 HTML（WebP data URI 内嵌，含悬浮球搜索与分页）。
 
-原图保留在 images/ 不动，HTML 只内嵌压缩版，便于单文件分发。
-页面内置悬浮球搜索：输入标题关键词，下拉候选，点击跳转定位。
-
-CLI:
-    python build_html.py --arch-dir archive [--max-w 720] [--quality 60] [--out-name x.html]
+原图保留在 images/ 不动；HTML 内嵌压缩版，便于单文件分发与快速打开。
 """
+import os, io, json, base64, html
 import argparse
-import base64
-import html
-import io
-import json
-import os
-
 from PIL import Image
 
 ROOT = '.'
@@ -216,6 +207,32 @@ def main():
     border-color:var(--accent) !important;
     box-shadow:0 0 0 3px rgba(168,86,63,.2);
   }}
+  .pager {{
+    max-width:1080px; margin:0 auto; padding:2px 24px 6px;
+    display:flex; flex-wrap:wrap; gap:10px 16px; align-items:center;
+    justify-content:space-between; font-size:13px; color:var(--muted);
+  }}
+  .pager.bottom {{ padding:20px 24px 0; }}
+  .pg-group {{ display:flex; align-items:center; gap:6px; flex-wrap:wrap; }}
+  .pg-group > span {{ white-space:nowrap; }}
+  .pg-group button {{
+    border:1px solid var(--line); background:#fff; color:var(--ink);
+    border-radius:8px; padding:5px 11px; font-size:13px; cursor:pointer;
+    font-family:inherit; line-height:1.4;
+    transition:border-color .15s, color .15s, background .15s;
+  }}
+  .pg-group button:hover:not(:disabled) {{ border-color:var(--accent); color:var(--accent); }}
+  .pg-group button.on {{ background:var(--accent); border-color:var(--accent); color:#fff; }}
+  .pg-group button:disabled {{ opacity:.38; cursor:not-allowed; }}
+  .pg-group input {{
+    width:64px; border:1px solid var(--line); border-radius:8px;
+    padding:5px 8px; font-size:13px; font-family:inherit; color:var(--ink);
+    outline:none; background:#fff; -moz-appearance:textfield;
+  }}
+  .pg-group input:focus {{ border-color:var(--accent); }}
+  .pg-group input::-webkit-outer-spin-button,
+  .pg-group input::-webkit-inner-spin-button {{ -webkit-appearance:none; margin:0; }}
+  .pg-info {{ min-width:74px; text-align:center; font-variant-numeric:tabular-nums; }}
   footer {{
     text-align:center; color:var(--muted); font-size:12px;
     padding:0 24px 56px; letter-spacing:.05em;
@@ -239,8 +256,10 @@ def main():
   <div class="rule"></div>
 </header>
 <nav>{nav}</nav>
+<div class="pager" id="pagerTop"></div>
 <main>{''.join(sections)}
 </main>
+<div class="pager bottom" id="pagerBot"></div>
 <footer>由 WorkBuddy 自动归档 · 图片版权归原作者所有</footer>
 <div id="lb" onclick="this.classList.remove('on')"><img id="lbi" alt=""></div>
 <button id="fab" type="button" aria-label="搜索" onclick="toggleSearch(event)">
@@ -306,9 +325,14 @@ function renderList(q) {{
 function jumpTo(i) {{
   var el = document.getElementById('s' + i);
   if (!el) return;
-  el.scrollIntoView({{behavior: 'smooth', block: 'start'}});
-  el.classList.add('flash');
-  setTimeout(function () {{ el.classList.remove('flash'); }}, 1800);
+  var page = (typeof PER_PAGE === 'number' && PER_PAGE > 0) ? Math.ceil(i / PER_PAGE) : 1;
+  var switched = (page !== curPage);
+  if (switched) {{ curPage = page; applyPage(false); }}
+  setTimeout(function () {{
+    el.scrollIntoView({{behavior: 'smooth', block: 'start'}});
+    el.classList.add('flash');
+    setTimeout(function () {{ el.classList.remove('flash'); }}, 1800);
+  }}, switched ? 60 : 0);
   document.getElementById('searchPanel').classList.remove('on');
   document.getElementById('fab').classList.remove('on');
 }}
@@ -318,6 +342,8 @@ document.getElementById('spInput').addEventListener('input', function (e) {{
 }});
 
 document.addEventListener('keydown', function (e) {{
+  var tid = (e.target && e.target.id) || '';
+  if (tid && tid !== 'spInput') return;
   if (e.key === 'Escape') {{
     document.getElementById('lb').classList.remove('on');
   }}
@@ -353,6 +379,108 @@ document.addEventListener('click', function (e) {{
     fab.classList.remove('on');
   }}
 }});
+
+/* ---------------- 分页 ---------------- */
+var SECTIONS = [].slice.call(document.querySelectorAll('main > section'));
+var PER_PAGE = parseInt(localStorage.getItem('wb_per_page') || '20', 10);
+if (!(PER_PAGE > 0)) PER_PAGE = 20;
+var curPage = 1;
+
+function totalPages() {{
+  return Math.max(1, Math.ceil(SECTIONS.length / PER_PAGE));
+}}
+
+function pagerHtml(id) {{
+  var sizes = [10, 20, 30].map(function (n) {{
+    return '<button type="button" data-size="' + n + '"' +
+           (n === PER_PAGE ? ' class="on"' : '') + '>' + n + '</button>';
+  }}).join('');
+  return '<div class="pg-group"><span>每页</span>' + sizes +
+         '<input type="number" min="1" max="999" id="' + id + 'Size" placeholder="自定义">' +
+         '</div>' +
+         '<div class="pg-group">' +
+         '<button type="button" data-nav="prev">‹ 上一页</button>' +
+         '<span class="pg-info"></span>' +
+         '<button type="button" data-nav="next">下一页 ›</button>' +
+         '<input type="number" min="1" id="' + id + 'Jump" placeholder="跳至">' +
+         '</div>';
+}}
+
+function applyPage(doScroll) {{
+  var start = (curPage - 1) * PER_PAGE;
+  var end = start + PER_PAGE;
+  SECTIONS.forEach(function (sec, i) {{
+    sec.style.display = (i >= start && i < end) ? '' : 'none';
+  }});
+  var tp = totalPages();
+  [].forEach.call(document.querySelectorAll('.pg-info'), function (s) {{
+    s.textContent = curPage + ' / ' + tp;
+  }});
+  [].forEach.call(document.querySelectorAll('[data-size]'), function (b) {{
+    b.classList.toggle('on', parseInt(b.getAttribute('data-size'), 10) === PER_PAGE);
+  }});
+  [].forEach.call(document.querySelectorAll('[data-nav="prev"]'), function (b) {{
+    b.disabled = (curPage <= 1);
+  }});
+  [].forEach.call(document.querySelectorAll('[data-nav="next"]'), function (b) {{
+    b.disabled = (curPage >= tp);
+  }});
+  if (doScroll) window.scrollTo({{top: 0, behavior: 'smooth'}});
+}}
+
+function goPage(p) {{
+  curPage = Math.min(Math.max(1, p), totalPages());
+  applyPage(true);
+}}
+
+function setPerPage(n) {{
+  if (!(n > 0)) return;
+  PER_PAGE = Math.min(n, 999);
+  localStorage.setItem('wb_per_page', String(PER_PAGE));
+  curPage = 1;
+  applyPage(true);
+}}
+
+['pagerTop', 'pagerBot'].forEach(function (id) {{
+  var el = document.getElementById(id);
+  if (el) el.innerHTML = pagerHtml(id);
+}});
+if (SECTIONS.length) applyPage(false);
+
+document.addEventListener('click', function (e) {{
+  var sizeBtn = e.target.closest('[data-size]');
+  if (sizeBtn) {{ setPerPage(parseInt(sizeBtn.getAttribute('data-size'), 10)); return; }}
+  var navBtn = e.target.closest('[data-nav]');
+  if (navBtn) {{
+    goPage(curPage + (navBtn.getAttribute('data-nav') === 'next' ? 1 : -1));
+  }}
+}});
+
+document.addEventListener('keydown', function (e) {{
+  if (e.key !== 'Enter') return;
+  var id = (e.target && e.target.id) || '';
+  if (/_Size$/.test(id)) {{
+    e.preventDefault();
+    var v = parseInt(e.target.value, 10);
+    if (v > 0) {{ setPerPage(v); e.target.value = ''; }}
+  }} else if (/_Jump$/.test(id)) {{
+    e.preventDefault();
+    var pg = parseInt(e.target.value, 10);
+    if (pg > 0) {{ goPage(pg); e.target.value = ''; }}
+  }}
+}});
+
+var navBar = document.querySelector('nav');
+if (navBar) {{
+  navBar.addEventListener('click', function (e) {{
+    var a = e.target.closest('a');
+    if (!a) return;
+    var m = (a.getAttribute('href') || '').match(/^#s(\\d+)$/);
+    if (!m) return;
+    e.preventDefault();
+    jumpTo(parseInt(m[1], 10));
+  }});
+}}
 </script>
 </body>
 </html>'''
