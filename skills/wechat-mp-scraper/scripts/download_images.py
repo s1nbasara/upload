@@ -35,6 +35,22 @@ def fetch(url, timeout=30):
         return r.read().decode('utf-8', 'ignore')
 
 
+def _split_top_items(text):
+    """按顶层 {} 切分数组元素，避免把嵌套的 watermark_info 当成新元素。"""
+    items, depth, s = [], 0, None
+    for i, c in enumerate(text):
+        if c == '{':
+            if depth == 0:
+                s = i
+            depth += 1
+        elif c == '}':
+            depth -= 1
+            if depth == 0 and s is not None:
+                items.append(text[s:i + 1])
+                s = None
+    return items
+
+
 def parse_page(page):
     """返回 (title, [原图直链])。"""
     m = re.search(r'<meta property="og:title" content="([^"]*)"', page)
@@ -43,10 +59,27 @@ def parse_page(page):
     urls = []
     i = page.find('picture_page_info_list')
     if i >= 0:
-        seg = page[i:i + 120000]
-        for u in re.findall(r"cdn_url:\s*'([^']+)'", seg):
+        start = page.find('[', i)
+        depth, end = 0, start
+        for j in range(start, min(start + 300000, len(page))):
+            c = page[j]
+            if c == '[':
+                depth += 1
+            elif c == ']':
+                depth -= 1
+                if depth == 0:
+                    end = j
+                    break
+        arr = page[start:end + 1]
+        # 每个元素只取第一个 cdn_url：嵌套的 watermark_info.cdn_url 是带水印副本，
+        # 若一并抓取会导致每张图片出现两份（视觉上"每张都多一张"）
+        for item in _split_top_items(arr):
+            mm = re.search(r"cdn_url:\s*'([^']+)'", item)
+            if not mm:
+                continue
+            u = mm.group(1).replace('http://', 'https://')
             if 'mmbiz.qpic.cn' in u and 'stodownload' not in u:
-                urls.append(u.replace('http://', 'https://'))
+                urls.append(u)
 
     if not urls:
         for c in re.findall(r'https?://mmbiz\.qpic\.cn/[^"\'\s<>\\]+', page):

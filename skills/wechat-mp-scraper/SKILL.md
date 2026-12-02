@@ -92,7 +92,24 @@ python scripts/download_images.py --links links.json --arch-dir wechat_archive
 
 整个过程纯 HTTP，**不需要浏览器渲染**，速度快且稳定。
 
-### 第 5 步：生成 HTML
+**必须按顶层元素解析**：数组里每个图片项除了主 `cdn_url`，还嵌套了
+`watermark_info.cdn_url`（带水印副本）。若直接用正则抓所有 `cdn_url`，
+每张图会被下载两份，成品看起来"每张图片都重复多了一张"。
+正确做法是用 `{}` 括号配对切出顶层元素，每项只取第一个 `cdn_url`。
+`download_images.py` 已内置该逻辑。
+
+### 第 5 步：确认交付形态（生成前必问）
+
+产出归档前**先询问用户**要哪一种，不要自行决定：
+
+| 形态 | 内容 | 适用场景 |
+|---|---|---|
+| **引用本地文件版** | `README.md` + `images/` 目录，用相对路径引用 | 本机浏览、需要原图、体积大也能接受 |
+| **全部整合版** | 单文件 HTML，图片 Base64 内嵌 | 单独分发、双击即开、跨设备查看 |
+
+两种形态可以同时产出。若用户没有明确要求，默认问一句再往下走。
+
+### 第 6 步：生成 HTML（仅当需要整合版）
 
 ```bash
 python scripts/build_html.py --arch-dir wechat_archive --max-w 720 --quality 60
@@ -108,7 +125,7 @@ python scripts/build_html.py --arch-dir wechat_archive --max-w 720 --quality 60
 
 **切勿把上千张原图直接内嵌**——Base64 会膨胀约 33%，成品轻松超过 500 MB 导致浏览器卡死。
 
-### 第 6 步：校验并交付
+### 第 7 步：校验并交付
 
 ```bash
 python scripts/verify.py --arch-dir wechat_archive
